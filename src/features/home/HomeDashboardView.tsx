@@ -225,11 +225,14 @@ export const HomeDashboardView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="text-xs uppercase tracking-widest font-semibold" style={{ color: preferences.accentColor || '#8b5cf6' }}>
-                {new Date().toLocaleDateString(preferences.language === 'en' ? 'en-IN' : preferences.language, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                IntelliDev India &bull; {new Date().toLocaleDateString(preferences.language === 'en' ? 'en-IN' : preferences.language, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
               </span>
-              <h1 className="text-2xl md:text-3xl font-extrabold text-inherit tracking-tight">
-                {t(getGreetingKey(), preferences.language, { name: user?.full_name?.split(' ')[0] || user?.username || 'Sovereign Explorer' })}
+              <h1 className="text-2xl md:text-3xl font-extrabold text-inherit tracking-tight mt-0.5">
+                IntelliDev — Software Engineering &amp; AI Solutions
               </h1>
+              <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                {t(getGreetingKey(), preferences.language, { name: user?.full_name?.split(' ')[0] || user?.username || 'Sovereign Explorer' })} &bull; Powering <span className="text-inherit font-semibold">ZYNOVA</span>, our unified AI, communication, social, and cloud platform.
+              </p>
             </div>
             <div className="relative flex items-center space-x-2">
               {weather.status === 'success' ? (
@@ -609,6 +612,20 @@ export const HomeDashboardView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Corporate Brand & Public Legal Links Footer */}
+      <footer className={`pt-4 pb-2 border-t ${activeTheme.borderClass} flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400`}>
+        <p>
+          <strong className="text-inherit font-semibold">IntelliDev</strong> (IntelliDev India / Intellidev Sovereign Systems) &bull; Creators of ZYNOVA
+        </p>
+        <nav aria-label="IntelliDev Legal and Support Links" className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <a href="/privacy-policy" className="hover:text-inherit hover:underline">Privacy Policy</a>
+          <a href="/terms" className="hover:text-inherit hover:underline">Terms</a>
+          <a href="/child-safety" className="hover:text-inherit hover:underline">Child Safety</a>
+          <a href="/safety" className="hover:text-inherit hover:underline">Safety Center</a>
+          <a href="/contact" className="hover:text-inherit hover:underline">Contact</a>
+        </nav>
+      </footer>
     </div>
   );
 };
