@@ -14,6 +14,7 @@ export const NotFoundView: React.FC = () => {
       subtitle="The URL you requested does not exist on ZENOVA."
       icon={<FileQuestion className="w-6 h-6" />}
       iconBgClass="bg-amber-500/10 border-amber-500/20 text-amber-400"
+      noindex={true}
     >
       <section className="p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-4">
         <p className="text-sm text-slate-300 leading-relaxed">

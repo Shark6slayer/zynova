@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /assets/
+Disallow: /api/
+Disallow: /settings/
+Disallow: /admin/
+Disallow: /auth/
+Disallow: /dashboard/
+Disallow: /account/
+
+Sitemap: https://www.intellidev.in/sitemap.xml

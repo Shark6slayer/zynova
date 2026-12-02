@@ -8,6 +8,7 @@ interface LegalPageLayoutProps {
   subtitle?: string;
   icon?: React.ReactNode;
   iconBgClass?: string;
+  noindex?: boolean;
   children: React.ReactNode;
 }
 
@@ -30,21 +31,47 @@ export const LegalPageLayout: React.FC<LegalPageLayoutProps> = ({
   subtitle,
   icon,
   iconBgClass = 'bg-purple-500/10 border-purple-500/20 text-purple-400',
+  noindex = false,
   children,
 }) => {
   useEffect(() => {
-    const previousTitle = document.title;
-    document.title = `${title} — ZENOVA`;
+    const fullTitle = `${title} — ZENOVA`;
+    const canonicalUrl = `https://www.intellidev.in${canonicalPath}`;
+    const robotsValue = noindex ? 'noindex, nofollow' : 'index, follow';
 
-    let metaDesc = document.querySelector('meta[name="description"]') as HTMLMetaElement | null;
-    const createdDesc = !metaDesc;
-    if (!metaDesc) {
-      metaDesc = document.createElement('meta');
-      metaDesc.name = 'description';
-      document.head.appendChild(metaDesc);
-    }
-    const previousDesc = metaDesc.content;
-    metaDesc.content = description;
+    const previousTitle = document.title;
+    document.title = fullTitle;
+
+    const upsertMeta = (attr: 'name' | 'property', key: string, value: string) => {
+      let el = document.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      const created = !el;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      const prev = el.content;
+      el.content = value;
+      return () => {
+        if (el) {
+          if (created) el.remove();
+          else el.content = prev;
+        }
+      };
+    };
+
+    const cleanups = [
+      upsertMeta('name', 'description', description),
+      upsertMeta('name', 'robots', robotsValue),
+      upsertMeta('property', 'og:type', 'website'),
+      upsertMeta('property', 'og:site_name', 'ZENOVA'),
+      upsertMeta('property', 'og:title', fullTitle),
+      upsertMeta('property', 'og:description', description),
+      upsertMeta('property', 'og:url', canonicalUrl),
+      upsertMeta('name', 'twitter:card', 'summary'),
+      upsertMeta('name', 'twitter:title', fullTitle),
+      upsertMeta('name', 'twitter:description', description),
+    ];
 
     let canonicalLink = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     const createdCanonical = !canonicalLink;
@@ -54,20 +81,17 @@ export const LegalPageLayout: React.FC<LegalPageLayoutProps> = ({
       document.head.appendChild(canonicalLink);
     }
     const previousCanonical = canonicalLink.href;
-    canonicalLink.href = `https://www.intellidev.in${canonicalPath}`;
+    canonicalLink.href = canonicalUrl;
 
     return () => {
       document.title = previousTitle;
-      if (metaDesc) {
-        if (createdDesc) metaDesc.remove();
-        else metaDesc.content = previousDesc;
-      }
+      cleanups.forEach((fn) => fn());
       if (canonicalLink) {
         if (createdCanonical) canonicalLink.remove();
         else canonicalLink.href = previousCanonical;
       }
     };
-  }, [title, description, canonicalPath]);
+  }, [title, description, canonicalPath, noindex]);
 
   const currentPath =
     typeof window !== 'undefined'
