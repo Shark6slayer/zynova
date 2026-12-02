@@ -64,7 +64,7 @@ export const LegalPageLayout: React.FC<LegalPageLayoutProps> = ({
       upsertMeta('name', 'description', description),
       upsertMeta('name', 'robots', robotsValue),
       upsertMeta('property', 'og:type', 'website'),
-      upsertMeta('property', 'og:site_name', 'ZENOVA'),
+      upsertMeta('property', 'og:site_name', 'IntelliDev'),
       upsertMeta('property', 'og:title', fullTitle),
       upsertMeta('property', 'og:description', description),
       upsertMeta('property', 'og:url', canonicalUrl),
