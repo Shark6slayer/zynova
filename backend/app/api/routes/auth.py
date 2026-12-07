@@ -9,7 +9,14 @@ from app.schemas.all_schemas import (
     TokenRefreshRequest, UserProfileResponse,
     VerifyEmailRequest, ResendVerificationRequest,
     ForgotPasswordRequest, VerifyResetCodeRequest,
-    ResetPasswordRequest, AuthStatusResponse, PhoneVerifyRequest
+    ResetPasswordRequest, AuthStatusResponse, PhoneVerifyRequest,
+    PhoneEligibilityResponse
+)
+from app.services.account_limits import (
+    MAX_ACCOUNTS_PER_PHONE,
+    get_verified_phone_account_summary,
+    normalize_account_type,
+    normalize_phone_number,
 )
 from app.core.security import (
     get_password_hash, verify_password, 
@@ -78,12 +85,35 @@ async def register(user_in: UserRegister):
     clean_email = user_in.email.lower().strip()
     clean_username = user_in.username.lower().strip()
 
+    try:
+        account_type = normalize_account_type(user_in.account_type)
+        clean_phone = normalize_phone_number(user_in.phone_number)
+    except ValueError as val_err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(val_err)
+        )
+
     # Rate limit by normalized email in addition to IP
     await auth_rate_limiter.check_async(f"register_email:{clean_email}")
 
     db = get_database()
     if db is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database unavailable")
+
+    # Enforce per-verified-phone account slot limits if a phone number is supplied
+    if clean_phone:
+        phone_summary = await get_verified_phone_account_summary(db, clean_phone)
+        if phone_summary["max_reached"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=phone_summary["message"]
+            )
+        if account_type not in phone_summary["available_types"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"A {account_type.capitalize()} account already exists for this phone number."
+            )
 
     # 1 & 2. Concurrently check for existing user and pending registration
     user_query = {"$or": [{"email": clean_email}, {"username": clean_username}]}
@@ -129,6 +159,7 @@ async def register(user_in: UserRegister):
         "username": clean_username,
         "full_name": user_in.full_name.strip(),
         "hashed_password": hashed_pwd,
+        "account_type": account_type,
         "verification_id": v_id,
         "otp_hash": otp_hash,
         "attempts": 0,
@@ -137,6 +168,8 @@ async def register(user_in: UserRegister):
         "created_at": now,
         "expires_at": expires_at
     }
+    if clean_phone:
+        pending_doc["pending_phone"] = clean_phone
 
     try:
         await db.pending_registrations.update_one(
@@ -282,17 +315,26 @@ async def verify_email(data: VerifyEmailRequest):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP")
 
         verified_at = now
+        try:
+            acct_type = normalize_account_type(deleted_pending.get("account_type"))
+        except ValueError:
+            acct_type = "personal"
         new_user_doc = {
             "email": clean_email,
             "username": deleted_pending["username"],
             "full_name": deleted_pending["full_name"],
             "hashed_password": deleted_pending["hashed_password"],
+            "account_type": acct_type,
             "is_active": True,
             "is_verified": True,
+            "is_phone_verified": False,
+            "phone_verified": False,
             "verified_at": verified_at,
             "created_at": deleted_pending.get("created_at", verified_at),
             "updated_at": verified_at
         }
+        if deleted_pending.get("pending_phone"):
+            new_user_doc["pending_phone"] = deleted_pending["pending_phone"]
         res = await db.users.insert_one(new_user_doc)
         user_id = str(res.inserted_id)
 
@@ -514,18 +556,7 @@ async def login(credentials: UserLogin):
     )
     t_writes = time.perf_counter()
 
-    user_profile = UserProfileResponse(
-        id=user_id,
-        email=user["email"],
-        username=user["username"],
-        full_name=user["full_name"],
-        avatar_url=user.get("avatar_url"),
-        bio=user.get("bio"),
-        created_at=user.get("created_at", datetime.now(timezone.utc)),
-        is_active=user.get("is_active", True),
-        is_verified=user.get("is_verified", True),
-        verified_at=user.get("verified_at")
-    )
+    user_profile = _build_user_profile(user_id, user)
 
     t_total = time.perf_counter()
     logger.info(
@@ -607,20 +638,32 @@ async def logout(
     return {"status": "logged_out", "detail": "Session revoked"}
 
 
+def _build_user_profile(user_id: str, user_doc: dict) -> UserProfileResponse:
+    try:
+        acct_type = normalize_account_type(user_doc.get("account_type"))
+    except ValueError:
+        acct_type = "personal"
+    return UserProfileResponse(
+        id=user_id,
+        email=user_doc["email"],
+        username=user_doc["username"],
+        full_name=user_doc["full_name"],
+        avatar_url=user_doc.get("avatar_url"),
+        bio=user_doc.get("bio"),
+        created_at=user_doc.get("created_at", datetime.now(timezone.utc)),
+        is_active=user_doc.get("is_active", True),
+        is_verified=user_doc.get("is_verified", True),
+        verified_at=user_doc.get("verified_at"),
+        account_type=acct_type,
+        phone_number=user_doc.get("phone_number"),
+        is_phone_verified=bool(user_doc.get("is_phone_verified") or user_doc.get("phone_verified")),
+        zen_id=user_doc.get("zen_id"),
+    )
+
+
 @router.get("/me", response_model=UserProfileResponse)
 async def get_me(current_user: dict = Depends(get_current_user)):
-    return UserProfileResponse(
-        id=current_user["id"],
-        email=current_user["email"],
-        username=current_user["username"],
-        full_name=current_user["full_name"],
-        avatar_url=current_user.get("avatar_url"),
-        bio=current_user.get("bio"),
-        created_at=current_user.get("created_at", datetime.now(timezone.utc)),
-        is_active=current_user.get("is_active", True),
-        is_verified=current_user.get("is_verified", True),
-        verified_at=current_user.get("verified_at")
-    )
+    return _build_user_profile(current_user["id"], current_user)
 
 
 # --------------------------------------------------------------------------
@@ -732,6 +775,68 @@ def _mask_phone(phone: Optional[str]) -> str:
     return f"{prefix}*****{suffix}"
 
 
+@router.get(
+    "/phone-eligibility",
+    response_model=PhoneEligibilityResponse,
+    dependencies=[Depends(check_phone_verify_rate_limit)],
+)
+async def check_phone_eligibility(
+    phone_number: Optional[str] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Return Personal and Creator account availability for the authenticated user's own phone number.
+
+    Restricts eligibility lookups to the authenticated user's own verified or pending phone number
+    to prevent phone-number enumeration across arbitrary numbers.
+    """
+    user_id = current_user["id"]
+    await phone_verify_rate_limiter.check_async(f"user_phone_eligibility:{user_id}")
+
+    db = get_database()
+    if db is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database unavailable")
+
+    own_verified_phone: Optional[str] = None
+    own_pending_phone: Optional[str] = None
+    if current_user.get("phone_number") and (
+        current_user.get("is_phone_verified") or current_user.get("phone_verified")
+    ):
+        try:
+            own_verified_phone = normalize_phone_number(current_user["phone_number"])
+        except ValueError:
+            own_verified_phone = None
+    if current_user.get("pending_phone"):
+        try:
+            own_pending_phone = normalize_phone_number(current_user["pending_phone"])
+        except ValueError:
+            own_pending_phone = None
+
+    own_phones = {p for p in (own_verified_phone, own_pending_phone) if p}
+
+    if phone_number is None or not phone_number.strip():
+        target_phone = own_verified_phone or own_pending_phone
+        if not target_phone:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Phone number is required to check eligibility.",
+            )
+    else:
+        try:
+            target_phone = normalize_phone_number(phone_number)
+        except ValueError as val_err:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(val_err))
+
+        if not target_phone or target_phone not in own_phones:
+            logger.warning(f"Phone eligibility rejected: user {user_id} queried a foreign phone number")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Eligibility checks are restricted to your own verified or pending phone number.",
+            )
+
+    summary = await get_verified_phone_account_summary(db, target_phone)
+    return PhoneEligibilityResponse(**summary)
+
+
 @router.post("/phone/verify", status_code=status.HTTP_200_OK, dependencies=[Depends(check_phone_verify_rate_limit)])
 async def verify_phone_number(
     data: PhoneVerifyRequest,
@@ -798,19 +903,36 @@ async def verify_phone_number(
     now = datetime.now(timezone.utc)
     from bson import ObjectId
 
-    # Check if phone number is already owned by another VERIFIED user.
-    # An unverified holder must never block or claim a number.
-    verified_holder = await db.users.find_one({
-        "phone_number": verified_phone,
-        "_id": {"$ne": ObjectId(user_id)},
-        "$or": [{"is_phone_verified": True}, {"phone_verified": True}]
-    })
-    if verified_holder:
-        # Generic error with no user enumeration
-        logger.warning("Phone verification rejected: phone number already owned by another verified user")
+    try:
+        verified_phone = normalize_phone_number(verified_phone) or verified_phone
+        current_account_type = normalize_account_type(current_user.get("account_type"))
+    except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Verification failed")
 
-    # If an unverified holder currently holds this phone_number or pending_phone, clear their assignment so they cannot block
+    # Enforce 1 Personal + 1 Creator (max 2) per verified phone number.
+    # An unverified holder must never block or claim a number.
+    other_verified_holders = await db.users.find(
+        {
+            "phone_number": verified_phone,
+            "_id": {"$ne": ObjectId(user_id)},
+            "$or": [{"is_phone_verified": True}, {"phone_verified": True}],
+        },
+        {"account_type": 1},
+    ).to_list(length=5)
+
+    if len(other_verified_holders) >= MAX_ACCOUNTS_PER_PHONE:
+        logger.warning("Phone verification rejected: phone number reached maximum two-account limit")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Verification failed")
+
+    for holder in other_verified_holders:
+        try:
+            holder_type = normalize_account_type(holder.get("account_type"))
+        except ValueError:
+            holder_type = "personal"
+        if holder_type == current_account_type:
+            logger.warning("Phone verification rejected: phone number already owned for this account type")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Verification failed")
+
     # If an unverified holder currently holds this phone_number or pending_phone, clear their assignment so they cannot block.
     # NEVER set phone_number=None; always use $unset to completely remove the field.
     await db.users.update_many(
@@ -828,22 +950,19 @@ async def verify_phone_number(
                 "phone_verified_at": ""
             },
             "$set": {
-                "phone_number": None,
-                "phone": None,
-                "pending_phone": None,
                 "is_phone_verified": False,
                 "phone_verified": False,
                 "connect_activated": False,
-                "phone_verified_at": None,
                 "updated_at": now
             }
         }
     )
 
-    # Update current user record atomically
+    # Update current user record atomically (explicit account_type ensures compound partial index coverage)
     update_doc = {
         "phone_number": verified_phone,
         "phone": verified_phone,
+        "account_type": current_account_type,
         "is_phone_verified": True,
         "phone_verified": True,
         "connect_activated": True,

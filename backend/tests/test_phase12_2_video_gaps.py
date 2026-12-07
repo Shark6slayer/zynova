@@ -24,6 +24,7 @@ from app.core.rate_limit import auth_rate_limiter, video_upload_rate_limiter, vi
 from app.core.config import settings
 from app.services import youtube_service
 from app.services.media_service import S3StorageAdapter
+from tests.test_helpers import register_and_verify_user
 
 
 @pytest.fixture(autouse=True)
@@ -60,18 +61,13 @@ async def register_and_login(ac: AsyncClient, tracker, tag: str) -> dict:
     email = f"p12_2_{tag}_{suffix}@testvideo.zynova.in"
     username = f"p122_{tag}_{suffix}"
     tracker(email)
-    reg = await ac.post("/api/v1/auth/register", json={
-        "email": email,
-        "username": username,
-        "full_name": f"Test {tag}",
-        "password": "Password123!"
-    })
-    assert reg.status_code == 201
-    uid = reg.json()["id"]
-    login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"})
-    assert login.status_code == 200
-    tok = login.json()["access_token"]
-    return {"id": uid, "email": email, "username": username, "headers": {"Authorization": f"Bearer {tok}"}}
+    user = await register_and_verify_user(
+        ac,
+        email=email,
+        username=username,
+        full_name=f"Test {tag}",
+    )
+    return {"id": user["id"], "email": email, "username": username, "headers": user["headers"]}
 
 
 # ---------------------------------------------------------------------------

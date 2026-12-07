@@ -58,6 +58,7 @@ async def test_full_email_verification_lifecycle(isolated_auth_test_env):
     isolated_auth_test_env(test_email)
 
     with patch("app.services.email_service.EmailService.send_verification_otp", new_callable=AsyncMock) as mock_send, \
+         patch("app.api.routes.auth.generate_six_digit_otp", return_value="654321"), \
          patch("app.services.verification_service.generate_six_digit_otp", return_value="654321"), \
          patch("app.core.otp_service.generate_six_digit_code", return_value="654321"):
         mock_send.return_value = True

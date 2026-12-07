@@ -16,7 +16,8 @@ from app.services.verification_service import (
     STATUS_EXPIRED,
     STATUS_FAILED,
     compute_otp_hash,
-    verify_otp_hash
+    verify_otp_hash,
+    verify_registration_otp_hash
 )
 from app.core.rate_limit import (
     auth_rate_limiter,
@@ -80,7 +81,7 @@ async def test_e2e_registration_otp_verification_and_login_flow(clean_env):
             assert v_id is not None
             assert len(v_id) == 16
             assert reg_data.get("cooldown_seconds") == 60
-            assert reg_data.get("expires_in_seconds") == 300
+            assert reg_data.get("expires_in_seconds") == 600
             assert mock_send.call_count == 1
 
             # Step 1b: Verify account is in pending_registrations and NEVER in users
@@ -99,15 +100,10 @@ async def test_e2e_registration_otp_verification_and_login_flow(clean_env):
             })
             assert login_unverified.status_code == 401
 
-            # Retrieve candidate OTP for verification test
-            v_doc = await db.email_verifications.find_one({"verification_id": v_id})
-            assert v_doc is not None
-            real_otp = None
-            for cand in range(100000, 1000000):
-                if verify_otp_hash(v_id, PURPOSE_REGISTRATION, str(cand), v_doc["otp_hash"]):
-                    real_otp = str(cand)
-                    break
+            # Extract OTP dispatched to EmailService and verify it matches the stored hash
+            real_otp = mock_send.call_args.kwargs["otp_code"]
             assert real_otp is not None
+            assert verify_registration_otp_hash(test_email, real_otp, v_id, pending_doc["otp_hash"])
 
             # Step 3: Bad OTP fails
             bad_res = await ac.post("/api/v1/auth/verify-email", json={
@@ -116,7 +112,7 @@ async def test_e2e_registration_otp_verification_and_login_flow(clean_env):
                 "verification_id": v_id
             })
             assert bad_res.status_code == 400
-            assert "4 attempts remaining" in bad_res.json().get("detail", "").lower()
+            assert "invalid" in bad_res.json().get("detail", "").lower()
 
             # Step 4: Correct OTP succeeds
             good_res = await ac.post("/api/v1/auth/verify-email", json={
@@ -171,13 +167,13 @@ async def test_e2e_resend_cooldown_and_new_challenge(clean_env):
             assert resend_429.status_code == 429
             assert "please wait" in resend_429.json().get("detail", "").lower()
 
-            # Age the cooldown timestamp in DB
-            await db.email_verifications.update_one(
-                {"verification_id": v_id1},
+            # Age the cooldown timestamp in pending_registrations
+            await db.pending_registrations.update_one(
+                {"email": test_email},
                 {"$set": {"resend_eligible_at": datetime.now(timezone.utc) - timedelta(seconds=2)}}
             )
 
-            # Resend succeeds and returns new verification_id
+            # Resend succeeds and updates pending_registrations with a new verification_id
             resend_ok = await ac.post("/api/v1/auth/resend-verification-code", json={
                 "email": test_email,
                 "verification_id": v_id1
@@ -185,7 +181,9 @@ async def test_e2e_resend_cooldown_and_new_challenge(clean_env):
             assert resend_ok.status_code == 200
             resend_data = resend_ok.json()
             assert resend_data["status"] == "sent"
-            v_id2 = resend_data.get("verification_id")
+            updated_pending = await db.pending_registrations.find_one({"email": test_email})
+            assert updated_pending is not None
+            v_id2 = updated_pending.get("verification_id")
             assert v_id2 is not None
             assert v_id2 != v_id1
 
@@ -193,53 +191,51 @@ async def test_e2e_resend_cooldown_and_new_challenge(clean_env):
 @pytest.mark.asyncio
 async def test_security_max_attempts_lockout_and_single_use(clean_env):
     """
-    Verifies that after 5 failed attempts, the challenge status transitions to 'failed',
-    and subsequent attempts are permanently rejected.
+    Verifies that after 5 failed attempts, the pending registration is deleted,
+    and subsequent attempts (even with the real OTP) are permanently rejected.
     """
     suffix = uuid.uuid4().hex[:6]
     test_email = f"sec_{suffix}@zenova.in"
     clean_env(test_email)
     db = get_database()
 
-    v_id, real_otp, ok, _ = await VerificationService.create_verification_challenge(test_email)
-    assert ok is True
-
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Create unverified user doc
-        await db.users.insert_one({
-            "email": test_email,
-            "username": f"sec_{suffix}",
-            "full_name": "Security Tester",
-            "hashed_password": "pw",
-            "is_verified": False,
-            "is_active": True
-        })
+        with patch("app.services.email_service.EmailService.send_verification_otp", new_callable=AsyncMock) as mock_send:
+            mock_send.return_value = True
+            reg_resp = await ac.post("/api/v1/auth/register", json={
+                "email": test_email,
+                "username": f"sec_{suffix}",
+                "full_name": "Security Tester",
+                "password": "Password123!"
+            })
+            assert reg_resp.status_code == 201
+            v_id = reg_resp.json()["verification_id"]
+            real_otp = mock_send.call_args.kwargs["otp_code"]
+            assert real_otp is not None
+
+        pending_doc = await db.pending_registrations.find_one({"email": test_email})
+        assert pending_doc is not None
+        assert verify_registration_otp_hash(test_email, real_otp, v_id, pending_doc["otp_hash"])
 
         # 5 wrong attempts
-        for i in range(1, 5):
+        for _ in range(5):
             res = await ac.post("/api/v1/auth/verify-email", json={
                 "email": test_email,
                 "code": "111111",
                 "verification_id": v_id
             })
             assert res.status_code == 400
-            assert f"{5 - i} attempt" in res.json().get("detail", "").lower()
+            assert "invalid or expired otp" in res.json().get("detail", "").lower()
 
-        # 5th attempt locks out
-        res5 = await ac.post("/api/v1/auth/verify-email", json={
+        # Pending registration must be deleted after 5 failed attempts
+        assert await db.pending_registrations.find_one({"email": test_email}) is None
+
+        # Even with real OTP and cleared rate limiter, verification is permanently rejected
+        email_verify_rate_limiter.clear()
+        final_res = await ac.post("/api/v1/auth/verify-email", json={
             "email": test_email,
-            "code": "111111",
+            "code": real_otp,
             "verification_id": v_id
         })
-        assert res5.status_code == 400
-        assert "maximum verification attempts exceeded" in res5.json().get("detail", "").lower()
-
-        # Check DB directly to confirm status transitioned to 'failed' and attempts == 5
-        failed_doc = await db.email_verifications.find_one({"verification_id": v_id})
-        assert failed_doc["status"] == STATUS_FAILED
-        assert failed_doc["attempts"] >= 5
-
-        # VerificationService directly rejects it even without hitting HTTP rate limiter (status is STATUS_FAILED)
-        v_ok, err_msg, _ = await VerificationService.verify_otp(test_email, real_otp, verification_id=v_id)
-        assert v_ok is False
-        assert "not requested" in err_msg.lower() or "expired" in err_msg.lower()
+        assert final_res.status_code == 400
+        assert "invalid or expired otp" in final_res.json().get("detail", "").lower()

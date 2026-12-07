@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.routes import health, auth, users, preferences, conversations, notifications, chat, social, search, videos, food, shopping, payments, ledger, devices, ai, delivery, legal, account, moderation
+from app.api.routes import health, auth, users, preferences, conversations, notifications, chat, social, search, videos, food, shopping, payments, ledger, devices, ai, delivery, instagram, legal, account, moderation
 from app.api.routes import platform  # Phase 24.1: Unified Identity, Media & Blocking
 
 api_router = APIRouter(prefix="/api/v1")
@@ -21,6 +21,7 @@ api_router.include_router(ledger.router)
 api_router.include_router(devices.router)
 api_router.include_router(ai.router)
 api_router.include_router(delivery.router)
+api_router.include_router(instagram.router)
 api_router.include_router(legal.router)
 api_router.include_router(account.router)
 api_router.include_router(platform.router)  # Phase 24.1: /platform/*

@@ -11,7 +11,8 @@ from app.services.verification_service import (
     VerificationService,
     PURPOSE_REGISTRATION,
     STATUS_FAILED,
-    verify_otp_hash
+    verify_otp_hash,
+    verify_registration_otp_hash
 )
 from app.core.rate_limit import (
     auth_rate_limiter,
@@ -77,11 +78,6 @@ async def test_no_permanent_user_and_rollback_when_email_dispatch_fails(clean_re
             pending_doc = await db.pending_registrations.find_one({"email": test_email})
             assert pending_doc is None
 
-            # Verify email_verifications record is marked failed
-            v_doc = await db.email_verifications.find_one({"email": test_email})
-            assert v_doc is not None
-            assert v_doc["status"] == STATUS_FAILED
-
 
 @pytest.mark.asyncio
 async def test_correct_otp_creates_exactly_one_verified_user_and_deletes_pending(clean_registration_integrity_env):
@@ -109,14 +105,12 @@ async def test_correct_otp_creates_exactly_one_verified_user_and_deletes_pending
             assert reg_resp.status_code == 201
             v_id = reg_resp.json()["verification_id"]
 
-            # Recover OTP from DB hash
-            v_doc = await db.email_verifications.find_one({"verification_id": v_id})
-            real_otp = None
-            for cand in range(100000, 1000000):
-                if verify_otp_hash(v_id, PURPOSE_REGISTRATION, str(cand), v_doc["otp_hash"]):
-                    real_otp = str(cand)
-                    break
+            # Extract OTP dispatched to EmailService and verify it matches pending_registrations DB hash
+            v_doc = await db.pending_registrations.find_one({"email": test_email})
+            assert v_doc is not None
+            real_otp = mock_send.call_args.kwargs["otp_code"]
             assert real_otp is not None
+            assert verify_registration_otp_hash(test_email, real_otp, v_id, v_doc["otp_hash"])
 
             # Verify OTP
             verify_resp = await ac.post("/api/v1/auth/verify-email", json={
@@ -173,18 +167,17 @@ async def test_expired_otp_cannot_create_user(clean_registration_integrity_env):
             assert reg_resp.status_code == 201
             v_id = reg_resp.json()["verification_id"]
 
-            # Recover OTP
-            v_doc = await db.email_verifications.find_one({"verification_id": v_id})
-            real_otp = None
-            for cand in range(100000, 1000000):
-                if verify_otp_hash(v_id, PURPOSE_REGISTRATION, str(cand), v_doc["otp_hash"]):
-                    real_otp = str(cand)
-                    break
+            # Extract OTP dispatched to EmailService and verify it matches pending_registrations DB hash
+            v_doc = await db.pending_registrations.find_one({"email": test_email})
+            assert v_doc is not None
+            real_otp = mock_send.call_args.kwargs["otp_code"]
+            assert real_otp is not None
+            assert verify_registration_otp_hash(test_email, real_otp, v_id, v_doc["otp_hash"])
 
-            # Artificially age the expiration in db.email_verifications to 10 seconds ago
+            # Artificially age the expiration in db.pending_registrations to 10 seconds ago
             expired_time = datetime.now(timezone.utc) - timedelta(seconds=10)
-            await db.email_verifications.update_one(
-                {"verification_id": v_id},
+            await db.pending_registrations.update_one(
+                {"email": test_email},
                 {"$set": {"expires_at": expired_time}}
             )
 

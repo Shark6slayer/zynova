@@ -21,6 +21,7 @@ export const AuthModal: React.FC = () => {
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
+  const [accountType, setAccountType] = useState<'personal' | 'creator'>('personal');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -68,6 +69,7 @@ export const AuthModal: React.FC = () => {
           username: username.trim().toLowerCase(),
           full_name: fullName.trim(),
           password,
+          account_type: accountType,
         });
         setSuccessMsg('Account created and logged in!');
       }
@@ -146,6 +148,36 @@ export const AuthModal: React.FC = () => {
         <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
           {authModalMode === 'register' && (
             <>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                  Account Type
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAccountType('personal')}
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
+                      accountType === 'personal'
+                        ? 'bg-violet-600/30 border-violet-500 text-white'
+                        : 'bg-black/40 border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Personal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAccountType('creator')}
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
+                      accountType === 'creator'
+                        ? 'bg-violet-600/30 border-violet-500 text-white'
+                        : 'bg-black/40 border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Creator
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
                   Full Name

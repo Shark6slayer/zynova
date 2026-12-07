@@ -2,6 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.database.client import connect_to_database, close_database_connection, get_database
+from tests.test_helpers import register_and_verify_user
 from app.services.marketplace_reconciliation import run_marketplace_reconciliation
 from app.core.rate_limit import (
     auth_rate_limiter,
@@ -43,19 +44,14 @@ async def test_server_side_pricing_and_integer_paise_integrity():
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         db = get_database()
 
-        # 1. Register customer
-        await client.post("/api/v1/auth/register", json={
-            "email": "cust1@superai.in",
-            "username": "p13_cust_1",
-            "full_name": "Phase 13 Customer One",
-            "password": "Password123!"
-        })
-        login_res = await client.post("/api/v1/auth/login", json={
-            "email": "cust1@superai.in",
-            "password": "Password123!"
-        })
-        token = login_res.json()["access_token"]
-        headers = {"Authorization": f"Bearer {token}"}
+        # 1. Register and OTP-verify customer
+        u1 = await register_and_verify_user(
+            client,
+            email="cust1@superai.in",
+            username="p13_cust_1",
+            full_name="Phase 13 Customer One",
+        )
+        headers = u1["headers"]
 
         # 2. Insert test product with known price in integer paise
         # Price: 150000 paise (₹1500.00) -> free shipping (subtotal > ₹999 / 99900 paise)
@@ -119,18 +115,13 @@ async def test_atomic_inventory_restoration_on_cancellation():
         db = get_database()
 
         # Register & Login
-        await client.post("/api/v1/auth/register", json={
-            "email": "cust1@superai.in",
-            "username": "p13_cust_1",
-            "full_name": "Phase 13 Customer One",
-            "password": "Password123!"
-        })
-        login_res = await client.post("/api/v1/auth/login", json={
-            "email": "cust1@superai.in",
-            "password": "Password123!"
-        })
-        token = login_res.json()["access_token"]
-        headers = {"Authorization": f"Bearer {token}"}
+        u1 = await register_and_verify_user(
+            client,
+            email="cust1@superai.in",
+            username="p13_cust_1",
+            full_name="Phase 13 Customer One",
+        )
+        headers = u1["headers"]
 
         await db.products.delete_many({"_id": "p13_test_prod_2"})
         await db.products.insert_one({
@@ -180,24 +171,22 @@ async def test_atomic_inventory_restoration_on_cancellation():
 async def test_cross_customer_and_seller_isolation():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Create Customer 1 & Customer 2
-        await client.post("/api/v1/auth/register", json={
-            "email": "cust1@superai.in",
-            "username": "p13_cust_1",
-            "full_name": "Customer One",
-            "password": "Password123!"
-        })
-        login1 = await client.post("/api/v1/auth/login", json={"email": "cust1@superai.in", "password": "Password123!"})
-        h1 = {"Authorization": f"Bearer {login1.json()['access_token']}"}
+        # Create and OTP-verify Customer 1 & Customer 2
+        u1 = await register_and_verify_user(
+            client,
+            email="cust1@superai.in",
+            username="p13_cust_1",
+            full_name="Customer One",
+        )
+        h1 = u1["headers"]
 
-        await client.post("/api/v1/auth/register", json={
-            "email": "cust2@superai.in",
-            "username": "p13_cust_2",
-            "full_name": "Customer Two",
-            "password": "Password123!"
-        })
-        login2 = await client.post("/api/v1/auth/login", json={"email": "cust2@superai.in", "password": "Password123!"})
-        h2 = {"Authorization": f"Bearer {login2.json()['access_token']}"}
+        u2 = await register_and_verify_user(
+            client,
+            email="cust2@superai.in",
+            username="p13_cust_2",
+            full_name="Customer Two",
+        )
+        h2 = u2["headers"]
 
         # Customer 1 places an order (using seed product prod_01)
         order_res = await client.post("/api/v1/shopping/orders", json={
@@ -225,15 +214,14 @@ async def test_cross_customer_and_seller_isolation():
 async def test_simulated_payment_idempotency_and_ledger_reconciliation():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Register User
-        await client.post("/api/v1/auth/register", json={
-            "email": "p13pay@superai.in",
-            "username": "p13_pay_user",
-            "full_name": "Payment User",
-            "password": "Password123!"
-        })
-        login_res = await client.post("/api/v1/auth/login", json={"email": "p13pay@superai.in", "password": "Password123!"})
-        headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+        # Register and OTP-verify User
+        pay_user = await register_and_verify_user(
+            client,
+            email="p13pay@superai.in",
+            username="p13_pay_user",
+            full_name="Payment User",
+        )
+        headers = pay_user["headers"]
 
         # Link Bank Account
         bank_res = await client.post("/api/v1/payments/accounts", json={

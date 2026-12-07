@@ -81,10 +81,19 @@ async def setup_phase24_indexes(db) -> None:
         # Instagram integration indexes
         await db.instagram_connections.create_index("user_id", unique=True, name="ig_conn_user_unique")
         await db.instagram_connections.create_index("ig_user_id", unique=True, name="ig_conn_ig_user_unique")
+        try:
+            post_indexes = await db.posts.index_information()
+            if "posts_unique_author_ig_media" in post_indexes:
+                existing_post_idx = post_indexes["posts_unique_author_ig_media"]
+                if existing_post_idx.get("partialFilterExpression") != {"instagram_media_id": {"$type": "string"}}:
+                    await db.posts.drop_index("posts_unique_author_ig_media")
+        except Exception as drop_exc:
+            logger.warning(f"Note checking/dropping posts_unique_author_ig_media: {drop_exc}")
+
         await db.posts.create_index(
             [("author_id", 1), ("instagram_media_id", 1)],
             unique=True,
-            sparse=True,
+            partialFilterExpression={"instagram_media_id": {"$type": "string"}},
             name="posts_unique_author_ig_media"
         )
 

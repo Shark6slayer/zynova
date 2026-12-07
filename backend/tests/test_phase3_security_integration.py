@@ -13,6 +13,7 @@ from app.core.rate_limit import (
     payment_rate_limiter
 )
 from app.core.security import create_access_token
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def phase3_test_env():
@@ -60,15 +61,15 @@ async def test_auth_token_edge_cases_and_tampering(phase3_test_env):
     phase3_test_env(email)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Register user
-        reg_res = await ac.post("/api/v1/auth/register", json={
-            "email": email,
-            "username": f"user_edge_{suffix}",
-            "full_name": "Auth Edge User",
-            "password": "StrongPassword2026!"
-        })
-        assert reg_res.status_code == 201
-        user_id = reg_res.json()["id"]
+        # Register and OTP-verify user
+        user = await register_and_verify_user(
+            ac,
+            email=email,
+            username=f"user_edge_{suffix}",
+            full_name="Auth Edge User",
+            password="StrongPassword2026!",
+        )
+        user_id = user["id"]
 
         # 1. Missing Authorization Header
         no_auth = await ac.get("/api/v1/auth/me")
@@ -83,8 +84,7 @@ async def test_auth_token_edge_cases_and_tampering(phase3_test_env):
         assert garbage_token.status_code in [401, 403]
 
         # 4. Tampered Token Signature
-        valid_login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword2026!"})
-        valid_tok = valid_login.json()["access_token"]
+        valid_tok = user["access_token"]
         tampered_tok = valid_tok[:-6] + "xxxxxx"
         tampered_res = await ac.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tampered_tok}"})
         assert tampered_res.status_code in [401, 403]
@@ -110,24 +110,24 @@ async def test_cross_user_shopping_order_isolation(phase3_test_env):
     phase3_test_env(email2)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Register User 1 & User 2
-        await ac.post("/api/v1/auth/register", json={
-            "email": email1,
-            "username": f"buyer1_{u1_suffix}",
-            "full_name": "Buyer One",
-            "password": "StrongPassword2026!"
-        })
-        login1 = await ac.post("/api/v1/auth/login", json={"email": email1, "password": "StrongPassword2026!"})
-        h1 = {"Authorization": f"Bearer {login1.json()['access_token']}"}
+        # Register and OTP-verify User 1 & User 2
+        u1 = await register_and_verify_user(
+            ac,
+            email=email1,
+            username=f"buyer1_{u1_suffix}",
+            full_name="Buyer One",
+            password="StrongPassword2026!",
+        )
+        h1 = u1["headers"]
 
-        await ac.post("/api/v1/auth/register", json={
-            "email": email2,
-            "username": f"buyer2_{u2_suffix}",
-            "full_name": "Buyer Two",
-            "password": "StrongPassword2026!"
-        })
-        login2 = await ac.post("/api/v1/auth/login", json={"email": email2, "password": "StrongPassword2026!"})
-        h2 = {"Authorization": f"Bearer {login2.json()['access_token']}"}
+        u2 = await register_and_verify_user(
+            ac,
+            email=email2,
+            username=f"buyer2_{u2_suffix}",
+            full_name="Buyer Two",
+            password="StrongPassword2026!",
+        )
+        h2 = u2["headers"]
 
         # User 1 views orders list: empty
         orders1 = await ac.get("/api/v1/shopping/orders", headers=h1)
@@ -157,18 +157,37 @@ async def test_cross_user_chat_message_eavesdropping_prevention(phase3_test_env)
     phase3_test_env(email_int)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Register User 1, User 2, Intruder
-        r1 = await ac.post("/api/v1/auth/register", json={"email": email1, "username": f"u1_{u1_suffix}", "full_name": "Alice", "password": "StrongPassword2026!"})
-        u1_id = r1.json()["id"]
-        l1 = await ac.post("/api/v1/auth/login", json={"email": email1, "password": "StrongPassword2026!"})
-        h1 = {"Authorization": f"Bearer {l1.json()['access_token']}"}
+        # Register and OTP-verify User 1, User 2, Intruder (phone_verified=True for Chat)
+        u1 = await register_and_verify_user(
+            ac,
+            email=email1,
+            username=f"u1_{u1_suffix}",
+            full_name="Alice",
+            password="StrongPassword2026!",
+            phone_verified=True,
+        )
+        u1_id = u1["id"]
+        h1 = u1["headers"]
 
-        r2 = await ac.post("/api/v1/auth/register", json={"email": email2, "username": f"u2_{u2_suffix}", "full_name": "Bob", "password": "StrongPassword2026!"})
-        u2_id = r2.json()["id"]
+        u2 = await register_and_verify_user(
+            ac,
+            email=email2,
+            username=f"u2_{u2_suffix}",
+            full_name="Bob",
+            password="StrongPassword2026!",
+            phone_verified=True,
+        )
+        u2_id = u2["id"]
 
-        r_int = await ac.post("/api/v1/auth/register", json={"email": email_int, "username": f"int_{intruder_suffix}", "full_name": "Eve", "password": "StrongPassword2026!"})
-        l_int = await ac.post("/api/v1/auth/login", json={"email": email_int, "password": "StrongPassword2026!"})
-        h_int = {"Authorization": f"Bearer {l_int.json()['access_token']}"}
+        u_int = await register_and_verify_user(
+            ac,
+            email=email_int,
+            username=f"int_{intruder_suffix}",
+            full_name="Eve",
+            password="StrongPassword2026!",
+            phone_verified=True,
+        )
+        h_int = u_int["headers"]
 
         # Alice creates conversation with Bob and sends a private message
         conv_res = await ac.post("/api/v1/chat/conversations", json={"recipient_id": u2_id}, headers=h1)
@@ -195,15 +214,15 @@ async def test_input_validation_and_injection_resilience(phase3_test_env):
     phase3_test_env(email)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Register user
-        await ac.post("/api/v1/auth/register", json={
-            "email": email,
-            "username": f"sec_user_{suffix}",
-            "full_name": "Security QA",
-            "password": "StrongPassword2026!"
-        })
-        login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword2026!"})
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        # Register and OTP-verify user
+        user = await register_and_verify_user(
+            ac,
+            email=email,
+            username=f"sec_user_{suffix}",
+            full_name="Security QA",
+            password="StrongPassword2026!",
+        )
+        headers = user["headers"]
 
         # 1. NoSQL Injection attempt in login email: {"$ne": null}
         nosql_login = await ac.post("/api/v1/auth/login", json={

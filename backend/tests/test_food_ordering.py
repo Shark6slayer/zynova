@@ -2,6 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.database.client import connect_to_database, close_database_connection, get_database
+from tests.test_helpers import register_and_verify_user
 from app.core.rate_limit import (
     auth_rate_limiter,
     food_order_rate_limiter
@@ -38,36 +39,22 @@ async def test_food_discovery_and_ordering_lifecycle():
         if db is not None:
             await db.users.delete_many({"username": {"$in": ["food_customer_1", "food_customer_2"]}})
 
-        # 1. Register customers
-        reg1 = await client.post("/api/v1/auth/register", json={
-            "email": "customer1@superai.in",
-            "username": "food_customer_1",
-            "full_name": "Food Customer One",
-            "password": "Password123!"
-        })
-        assert reg1.status_code == 201
+        # 1. Register and OTP-verify customers
+        u1 = await register_and_verify_user(
+            client,
+            email="customer1@superai.in",
+            username="food_customer_1",
+            full_name="Food Customer One",
+        )
+        h1 = u1["headers"]
 
-        login1 = await client.post("/api/v1/auth/login", json={
-            "email": "customer1@superai.in",
-            "password": "Password123!"
-        })
-        tok1 = login1.json()["access_token"]
-        h1 = {"Authorization": f"Bearer {tok1}"}
-
-        reg2 = await client.post("/api/v1/auth/register", json={
-            "email": "customer2@superai.in",
-            "username": "food_customer_2",
-            "full_name": "Food Customer Two",
-            "password": "Password123!"
-        })
-        assert reg2.status_code == 201
-
-        login2 = await client.post("/api/v1/auth/login", json={
-            "email": "customer2@superai.in",
-            "password": "Password123!"
-        })
-        tok2 = login2.json()["access_token"]
-        h2 = {"Authorization": f"Bearer {tok2}"}
+        u2 = await register_and_verify_user(
+            client,
+            email="customer2@superai.in",
+            username="food_customer_2",
+            full_name="Food Customer Two",
+        )
+        h2 = u2["headers"]
 
         # 2. Browse Restaurants & filter
         all_rest = await client.get("/api/v1/food/restaurants")
@@ -156,26 +143,22 @@ async def test_restaurant_partner_operations_and_ownership():
             await db.restaurants.delete_many({"name": {"$in": ["Karthik Biryani House", "Rival Cafe"]}})
             await db.menu_items.delete_many({"name": "Special Mutton Biryani"})
 
-        # 1. Register Owner 1 and Owner 2
-        await client.post("/api/v1/auth/register", json={
-            "email": "owner1@superai.in",
-            "username": "rest_owner_1",
-            "full_name": "Karthik Chef",
-            "password": "Password123!"
-        })
-        l1 = await client.post("/api/v1/auth/login", json={"email": "owner1@superai.in", "password": "Password123!"})
-        assert l1.status_code == 200
-        h_o1 = {"Authorization": f"Bearer {l1.json()['access_token']}"}
+        # 1. Register and OTP-verify Owner 1 and Owner 2
+        o1 = await register_and_verify_user(
+            client,
+            email="owner1@superai.in",
+            username="rest_owner_1",
+            full_name="Karthik Chef",
+        )
+        h_o1 = o1["headers"]
 
-        await client.post("/api/v1/auth/register", json={
-            "email": "owner2@superai.in",
-            "username": "rest_owner_2",
-            "full_name": "Rival Chef",
-            "password": "Password123!"
-        })
-        l2 = await client.post("/api/v1/auth/login", json={"email": "owner2@superai.in", "password": "Password123!"})
-        assert l2.status_code == 200
-        h_o2 = {"Authorization": f"Bearer {l2.json()['access_token']}"}
+        o2 = await register_and_verify_user(
+            client,
+            email="owner2@superai.in",
+            username="rest_owner_2",
+            full_name="Rival Chef",
+        )
+        h_o2 = o2["headers"]
 
         # 2. Owner 1 registers restaurant
         rest_payload = {
@@ -245,15 +228,13 @@ async def test_restaurant_partner_operations_and_ownership():
         assert valid_item_edit.json()["price_paise"] == 39500
 
         # 5. Customer places order from Owner 1's restaurant
-        await client.post("/api/v1/auth/register", json={
-            "email": "foodbuyer@superai.in",
-            "username": "food_buyer_1",
-            "full_name": "Food Buyer",
-            "password": "Password123!"
-        })
-        l_buyer = await client.post("/api/v1/auth/login", json={"email": "foodbuyer@superai.in", "password": "Password123!"})
-        assert l_buyer.status_code == 200
-        h_buyer = {"Authorization": f"Bearer {l_buyer.json()['access_token']}"}
+        food_buyer = await register_and_verify_user(
+            client,
+            email="foodbuyer@superai.in",
+            username="food_buyer_1",
+            full_name="Food Buyer",
+        )
+        h_buyer = food_buyer["headers"]
 
         order_res = await client.post("/api/v1/food/orders", json={
             "restaurant_id": rest_id,

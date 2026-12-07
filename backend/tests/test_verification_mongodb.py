@@ -15,6 +15,7 @@ from app.services.verification_service import (
     generate_six_digit_otp,
     compute_otp_hash,
     verify_otp_hash,
+    verify_registration_otp_hash,
     PURPOSE_REGISTRATION,
     STATUS_PENDING,
     STATUS_CONSUMED,
@@ -241,17 +242,12 @@ async def test_api_auth_registration_and_email_verification_flow(clean_test_env)
             assert len(v_id) == 16
             assert mock_send.call_count == 1
 
-            # Fetch OTP from db hash for testing
-            verif_doc = await db.email_verifications.find_one({"verification_id": v_id})
+            # Fetch pending registration record and extract OTP sent to EmailService
+            verif_doc = await db.pending_registrations.find_one({"email": email})
             assert verif_doc is not None
-
-            # Retrieve generated OTP via matching verification
-            test_otp = None
-            for candidate in range(100000, 1000000):
-                if verify_otp_hash(v_id, PURPOSE_REGISTRATION, str(candidate), verif_doc["otp_hash"]):
-                    test_otp = str(candidate)
-                    break
+            test_otp = mock_send.call_args.kwargs["otp_code"]
             assert test_otp is not None
+            assert verify_registration_otp_hash(email, test_otp, v_id, verif_doc["otp_hash"])
 
             # 2. Verify with wrong OTP -> 400
             bad_verify = await ac.post("/api/v1/auth/verify-email", json={

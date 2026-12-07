@@ -136,7 +136,8 @@ async def test_get_authorize_url_route(auth_headers, monkeypatch):
         data = res.json()
         assert "url" in data
         assert "https://www.facebook.com/v21.0/dialog/oauth" in data["url"]
-        assert "scope=instagram_basic,instagram_manage_insights,pages_show_list,pages_read_engagement" in data["url"]
+        from urllib.parse import unquote
+        assert "scope=instagram_basic,instagram_manage_insights,pages_show_list,pages_read_engagement" in unquote(data["url"])
 
 @pytest.mark.asyncio
 async def test_get_status_route_contract(auth_headers):

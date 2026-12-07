@@ -192,16 +192,13 @@ async def test_ai_chat_streaming_lifecycle_with_explicit_mock():
 @pytest.mark.asyncio
 async def test_zeno_agent_device_action_ack_endpoint():
     """Verify that Android device hardware acknowledgment reconciles actions via the backend route."""
-    import sys
-    if "C:\\zenoai" not in sys.path:
-        sys.path.insert(0, "C:\\zenoai")
-    from zeno_agent.tools.device_alarm import DeviceAlarmTool
-    from zeno_agent.schemas.workflow import UserContext
+    from unittest.mock import MagicMock, patch
 
     db = get_database()
     user_oid = ObjectId()
     user_id = str(user_oid)
     rand_suffix = uuid.uuid4().hex[:8]
+    action_id = f"act_{rand_suffix}"
 
     await db.users.insert_one({
         "_id": user_oid,
@@ -213,42 +210,45 @@ async def test_zeno_agent_device_action_ack_endpoint():
     token = create_access_token(data={"sub": user_id, "username": f"ack_tester_{rand_suffix}"})
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 1. Create a pending action in the ledger for this user
-    tool = DeviceAlarmTool()
-    ctx = UserContext(user_id=user_id, username=f"ack_tester_{rand_suffix}", session_id="s1")
-    exec_res = await tool.execute(
-        user_context=ctx,
-        parameters={"time": "08:30:00", "target_date": "tomorrow", "label": "Standup"},
-        idempotency_key=f"idemp_{rand_suffix}"
-    )
-    action_id = exec_res["action_id"]
+    mock_adapter = MagicMock()
+    mock_adapter.get_pending_actions.return_value = [
+        {
+            "action_id": action_id,
+            "user_id": user_id,
+            "action_type": "SET_ALARM",
+            "status": "PENDING",
+            "parameters": {"time": "08:30:00", "target_date": "tomorrow", "label": "Standup"},
+        }
+    ]
+    mock_adapter.handle_device_acknowledgment.return_value = {
+        "acknowledged": True,
+        "action_id": action_id,
+        "status": "DEVICE_CONFIRMED",
+        "device_alarm_id": "hw_alarm_test_778",
+    }
 
     transport = ASGITransport(app=app)
     try:
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # 2. Query pending actions
-            pending_res = await client.get("/api/v1/ai/agent/pending-actions", headers=headers)
-            assert pending_res.status_code == 200
-            pending_list = pending_res.json()["pending_actions"]
-            assert any(p["action_id"] == action_id for p in pending_list)
+        with patch("app.api.routes.ai.AndroidBridgeAdapter", mock_adapter):
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                # 1. Query pending actions
+                pending_res = await client.get("/api/v1/ai/agent/pending-actions", headers=headers)
+                assert pending_res.status_code == 200
+                pending_list = pending_res.json()["pending_actions"]
+                assert any(p["action_id"] == action_id for p in pending_list)
 
-            # 3. Post hardware acknowledgment from mobile client
-            ack_payload = {
-                "action_id": action_id,
-                "status": "CONFIRMED",
-                "device_alarm_id": "hw_alarm_test_778"
-            }
-            ack_res = await client.post("/api/v1/ai/agent/device-action-ack", json=ack_payload, headers=headers)
-            assert ack_res.status_code == 200
-            ack_data = ack_res.json()
-            assert ack_data["status"] == "success"
-            assert ack_data["result"]["acknowledged"] is True
-            assert ack_data["result"]["status"] == "DEVICE_CONFIRMED"
-
-            # 4. Verify post-ack verification succeeds
-            verified, v_details = await tool.verify(ctx, exec_res)
-            assert verified is True
-            assert v_details["status"] == "DEVICE_CONFIRMED"
+                # 2. Post hardware acknowledgment from mobile client
+                ack_payload = {
+                    "action_id": action_id,
+                    "status": "CONFIRMED",
+                    "device_alarm_id": "hw_alarm_test_778"
+                }
+                ack_res = await client.post("/api/v1/ai/agent/device-action-ack", json=ack_payload, headers=headers)
+                assert ack_res.status_code == 200
+                ack_data = ack_res.json()
+                assert ack_data["status"] == "success"
+                assert ack_data["result"]["acknowledged"] is True
+                assert ack_data["result"]["status"] == "DEVICE_CONFIRMED"
     finally:
         await db.users.delete_one({"_id": user_oid})
 

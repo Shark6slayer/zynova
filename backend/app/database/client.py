@@ -69,6 +69,173 @@ async def connect_to_database() -> None:
         db_manager.client = None
         db_manager.db = None
 
+PHONE_ACCOUNT_TYPE_INDEX_NAME = "phone_number_1_account_type_1_verified"
+
+
+async def preflight_phone_account_type_migration(db) -> dict:
+    """READ-ONLY preflight audit for migrating users.phone_number_1 to (phone_number, account_type).
+
+    Detects without modifying any data:
+    - Legacy account_type == 'professional' records
+    - Missing or null account_type records
+    - Non-E.164 / unnormalized phone_number records
+    - Raw duplicate verified (phone_number, account_type) combinations
+    - Conflicting verified records after phone + account_type normalization
+    """
+    from app.services.account_limits import normalize_account_type, normalize_phone_number
+
+    cursor = db.users.find(
+        {},
+        {"_id": 1, "phone_number": 1, "account_type": 1, "is_phone_verified": 1, "phone_verified": 1},
+    )
+    docs = await cursor.to_list(length=None)
+
+    professional_ids: list[str] = []
+    missing_account_type_ids: list[str] = []
+    non_e164_records: list[dict] = []
+    non_e164_verified_ids: list[str] = []
+
+    raw_verified_slots: dict[tuple[str, str], list[str]] = {}
+    normalized_verified_slots: dict[tuple[str, str], list[str]] = {}
+
+    for doc in docs:
+        uid = str(doc["_id"])
+        raw_acct = doc.get("account_type")
+        raw_phone = doc.get("phone_number")
+        is_verified_phone = bool(doc.get("is_phone_verified") or doc.get("phone_verified"))
+
+        if raw_acct is None or not str(raw_acct).strip():
+            missing_account_type_ids.append(uid)
+            eff_raw_acct = "<missing>"
+        else:
+            eff_raw_acct = str(raw_acct).strip().lower()
+            if eff_raw_acct == "professional":
+                professional_ids.append(uid)
+
+        try:
+            norm_acct = normalize_account_type(raw_acct)
+        except ValueError:
+            norm_acct = "personal"
+
+        if isinstance(raw_phone, str) and raw_phone.strip():
+            try:
+                norm_phone = normalize_phone_number(raw_phone)
+                if norm_phone != raw_phone:
+                    non_e164_records.append({"user_id": uid, "verified": is_verified_phone, "reason": "unnormalized_e164"})
+                    if is_verified_phone:
+                        non_e164_verified_ids.append(uid)
+            except ValueError:
+                norm_phone = raw_phone.strip()
+                non_e164_records.append({"user_id": uid, "verified": is_verified_phone, "reason": "invalid_phone_format"})
+                if is_verified_phone:
+                    non_e164_verified_ids.append(uid)
+
+            if is_verified_phone:
+                raw_verified_slots.setdefault((raw_phone, eff_raw_acct), []).append(uid)
+                if norm_phone:
+                    normalized_verified_slots.setdefault((norm_phone, norm_acct), []).append(uid)
+
+    raw_duplicates = [
+        {"account_type": acct, "user_ids": ids}
+        for (_, acct), ids in raw_verified_slots.items()
+        if len(ids) > 1
+    ]
+    normalized_conflicts = [
+        {"account_type": acct, "user_ids": ids}
+        for (_, acct), ids in normalized_verified_slots.items()
+        if len(ids) > 1
+    ]
+
+    manual_review_required = bool(
+        professional_ids
+        or missing_account_type_ids
+        or non_e164_records
+        or raw_duplicates
+        or normalized_conflicts
+    )
+    safe_to_migrate = not (raw_duplicates or normalized_conflicts or non_e164_verified_ids)
+
+    return {
+        "total_users_scanned": len(docs),
+        "professional_account_type_count": len(professional_ids),
+        "professional_account_type_ids": professional_ids,
+        "missing_or_null_account_type_count": len(missing_account_type_ids),
+        "missing_or_null_account_type_ids": missing_account_type_ids,
+        "non_e164_phone_count": len(non_e164_records),
+        "non_e164_phone_records": non_e164_records,
+        "raw_duplicate_verified_slots": raw_duplicates,
+        "normalized_conflict_verified_slots": normalized_conflicts,
+        "manual_review_required": manual_review_required,
+        "safe_to_migrate": safe_to_migrate,
+    }
+
+
+async def migrate_phone_account_type_index(db) -> dict:
+    """Safely migrate users.phone_number_1 to compound unique partial index (phone_number, account_type).
+
+    1. Runs read-only preflight scan for duplicate verified (phone_number, account_type) pairs.
+    2. Aborts without modifying indexes if raw or normalized conflicts exist (never deletes or merges accounts).
+    3. Backfills missing/null account_type to 'personal' and aligns is_phone_verified.
+    4. Creates phone_number_1_account_type_1_verified, verifies it exists, then drops legacy phone_number_1.
+    """
+    preflight = await preflight_phone_account_type_migration(db)
+    conflicts = preflight["normalized_conflict_verified_slots"] or preflight["raw_duplicate_verified_slots"]
+    if conflicts:
+        conflict_summary = [
+            f"account_type={c['account_type']}, user_count={len(c['user_ids'])}"
+            for c in conflicts
+        ]
+        raise RuntimeError(
+            "Aborting phone_number_1 index migration: existing duplicate verified "
+            f"(phone_number, account_type) records found ({'; '.join(conflict_summary)}). "
+            "Resolve duplicates manually before migrating; accounts will never be silently deleted or merged."
+        )
+
+    backfill_acct_res = await db.users.update_many(
+        {"$or": [{"account_type": {"$exists": False}}, {"account_type": None}]},
+        {"$set": {"account_type": "personal"}},
+    )
+    backfill_flag_res = await db.users.update_many(
+        {"phone_verified": True, "is_phone_verified": {"$ne": True}},
+        {"$set": {"is_phone_verified": True}},
+    )
+
+    target_partial_filter = {
+        "phone_number": {"$type": "string"},
+        "account_type": {"$type": "string"},
+        "is_phone_verified": True,
+    }
+    indexes = await db.users.index_information()
+    if PHONE_ACCOUNT_TYPE_INDEX_NAME in indexes:
+        existing_compound = indexes[PHONE_ACCOUNT_TYPE_INDEX_NAME]
+        if existing_compound.get("partialFilterExpression") != target_partial_filter or not existing_compound.get("unique"):
+            await db.users.drop_index(PHONE_ACCOUNT_TYPE_INDEX_NAME)
+
+    await db.users.create_index(
+        [("phone_number", 1), ("account_type", 1)],
+        unique=True,
+        partialFilterExpression=target_partial_filter,
+        name=PHONE_ACCOUNT_TYPE_INDEX_NAME,
+    )
+
+    updated_indexes = await db.users.index_information()
+    if PHONE_ACCOUNT_TYPE_INDEX_NAME not in updated_indexes:
+        raise RuntimeError(f"Failed to verify creation of {PHONE_ACCOUNT_TYPE_INDEX_NAME}")
+
+    dropped_legacy = False
+    if "phone_number_1" in updated_indexes:
+        logger.info("Dropping legacy global phone_number_1 index after compound index verification...")
+        await db.users.drop_index("phone_number_1")
+        dropped_legacy = True
+
+    return {
+        "index": PHONE_ACCOUNT_TYPE_INDEX_NAME,
+        "backfilled_account_type": backfill_acct_res.modified_count,
+        "backfilled_is_phone_verified": backfill_flag_res.modified_count,
+        "dropped_legacy_index": dropped_legacy,
+    }
+
+
 async def _setup_indexes() -> None:
     """Ensures unique and query indexes for collections."""
     if db_manager.db is None:
@@ -77,30 +244,11 @@ async def _setup_indexes() -> None:
         # Users indexes
         await db_manager.db.users.create_index("email", unique=True)
         await db_manager.db.users.create_index("username", unique=True)
-        await db_manager.db.users.create_index("phone_number", unique=True, sparse=True)
 
-        # Unique partial index on users.phone_number:
-        # Partial filter {"phone_number": {"$type": "string"}} indexes ONLY string values,
-        # ensuring that multiple documents without a phone_number or with null/unset fields
-        # NEVER trigger DuplicateKeyError, while enforcing uniqueness on verified phone numbers.
-        try:
-            indexes = await db_manager.db.users.index_information()
-            if "phone_number_1" in indexes:
-                existing_idx = indexes["phone_number_1"]
-                # If existing index is not a partial index matching the string type filter, drop it first
-                is_target_partial = existing_idx.get("partialFilterExpression") == {"phone_number": {"$type": "string"}}
-                if not is_target_partial:
-                    logger.info("Dropping legacy phone_number_1 index to upgrade to unique partial filter index...")
-                    await db_manager.db.users.drop_index("phone_number_1")
-        except Exception as drop_err:
-            logger.warning(f"Note on checking/dropping phone_number_1 index: {drop_err}")
-
-        await db_manager.db.users.create_index(
-            "phone_number",
-            unique=True,
-            partialFilterExpression={"phone_number": {"$type": "string"}},
-            name="phone_number_1"
-        )
+        # Compound unique partial index on users.(phone_number, account_type) for verified phone holders:
+        # Allows 1 Personal + 1 Creator account per verified phone number while prohibiting
+        # duplicate accounts of the same type and never indexing unverified phone numbers.
+        await migrate_phone_account_type_index(db_manager.db)
 
         # User preferences indexes
         await db_manager.db.user_preferences.create_index("user_id", unique=True)

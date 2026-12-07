@@ -3,6 +3,7 @@ from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.database.client import connect_to_database, close_database_connection, get_database
 from app.core.rate_limit import auth_rate_limiter
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def init_db():
@@ -19,20 +20,22 @@ async def init_db():
 @pytest.mark.asyncio
 async def test_full_auth_and_preferences_lifecycle():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # 1. Register User
+        # 1. Register and OTP-verify User
         reg_payload = {
             "email": "test_e2e@superai.in",
             "username": "e2e_user",
             "full_name": "E2E Test User",
             "password": "SecurePassword123!"
         }
-        reg_res = await ac.post("/api/v1/auth/register", json=reg_payload)
-        assert reg_res.status_code == 201
-        user_data = reg_res.json()
-        assert user_data["email"] == "test_e2e@superai.in"
-        assert "id" in user_data
+        user_data = await register_and_verify_user(
+            ac,
+            email=reg_payload["email"],
+            username=reg_payload["username"],
+            full_name=reg_payload["full_name"],
+            password=reg_payload["password"],
+        )
 
-        # 2. Duplicate registration rejected
+        # 2. Duplicate registration on verified user rejected
         dup_res = await ac.post("/api/v1/auth/register", json=reg_payload)
         assert dup_res.status_code == 400
 
@@ -107,22 +110,15 @@ async def test_full_auth_and_preferences_lifecycle():
         assert update_pref_res.json()["theme"] == "indian-heritage"
         assert update_pref_res.json()["language"] == "ta"
 
-        # 12. Cross-user isolation: register a second user
-        other_payload = {
-            "email": "other_user@superai.in",
-            "username": "other_user",
-            "full_name": "Other User",
-            "password": "SecurePassword456!"
-        }
-        other_reg = await ac.post("/api/v1/auth/register", json=other_payload)
-        assert other_reg.status_code == 201
-
-        other_login = await ac.post("/api/v1/auth/login", json={
-            "email": "other_user@superai.in",
-            "password": "SecurePassword456!"
-        })
-        other_token = other_login.json()["access_token"]
-        other_headers = {"Authorization": f"Bearer {other_token}"}
+        # 12. Cross-user isolation: register and OTP-verify a second user
+        other_auth = await register_and_verify_user(
+            ac,
+            email="other_user@superai.in",
+            username="other_user",
+            full_name="Other User",
+            password="SecurePassword456!",
+        )
+        other_headers = other_auth["headers"]
 
         other_me = await ac.get("/api/v1/auth/me", headers=other_headers)
         assert other_me.json()["username"] == "other_user"
@@ -153,14 +149,14 @@ async def test_full_auth_and_preferences_lifecycle():
         bad_delete = await ac.request("DELETE", "/api/v1/users/me", json={"password": "WrongPassword"}, headers=other_headers)
         assert bad_delete.status_code == 400
 
-        # Correct password deletes account
+        # Correct password schedules account deletion (30-day grace period)
         good_delete = await ac.request("DELETE", "/api/v1/users/me", json={"password": "SecurePassword456!"}, headers=other_headers)
         assert good_delete.status_code == 200
-        assert good_delete.json()["status"] == "deleted"
+        assert good_delete.json()["status"] == "pending_deletion"
 
-        # Verify User 2 no longer exists
+        # Verify User 2 cannot log in while pending deletion
         deleted_login = await ac.post("/api/v1/auth/login", json={
             "email": "other_user@superai.in",
             "password": "SecurePassword456!"
         })
-        assert deleted_login.status_code == 401
+        assert deleted_login.status_code == 403

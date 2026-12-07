@@ -128,6 +128,9 @@ class _FakeAsyncRedis:
 
 _ALL_LIMITERS = [
     rate_limit.auth_rate_limiter,
+    rate_limit.email_verify_rate_limiter,
+    rate_limit.email_resend_rate_limiter,
+    rate_limit.phone_verify_rate_limiter,
     rate_limit.chat_rate_limiter,
     rate_limit.social_post_rate_limiter,
     rate_limit.comment_rate_limiter,
@@ -172,4 +175,20 @@ def _isolate_rate_limiters_and_redis(monkeypatch: pytest.MonkeyPatch):
     token_revocation._local_revoked_jtis.clear()
     rate_limit._redis_pool = None
     rate_limit._redis_pool_loop = None
+
+
+@pytest.fixture(autouse=True)
+def _mock_email_dispatch_in_tests(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """Ensure registration/OTP routes are deterministic in CI without live Catalyst/SMTP credentials."""
+    if request.node.fspath.basename in {"test_smtp_service.py", "test_catalyst_mail.py"}:
+        yield
+        return
+
+    from app.services.email_service import EmailService
+
+    async def _fake_send_verification_otp(*args: Any, **kwargs: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(EmailService, "send_verification_otp", staticmethod(_fake_send_verification_otp))
+    yield
 

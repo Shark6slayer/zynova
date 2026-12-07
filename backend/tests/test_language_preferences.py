@@ -3,6 +3,7 @@ from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.database.client import get_database, close_database_connection, connect_to_database
 from app.schemas.all_schemas import SUPPORTED_LANGUAGES
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def setup_and_teardown_prefs():
@@ -18,23 +19,15 @@ async def setup_and_teardown_prefs():
 async def test_language_preferences_all_22_and_validation():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Register a test user
-        reg_res = await client.post("/api/v1/auth/register", json={
-            "email": "langtester@superai.in",
-            "username": "lang_pref_tester",
-            "full_name": "Language Preference Tester",
-            "password": "Password123!"
-        })
-        assert reg_res.status_code == 201
-
-        # Login to obtain token
-        login_res = await client.post("/api/v1/auth/login", json={
-            "email": "langtester@superai.in",
-            "password": "Password123!"
-        })
-        assert login_res.status_code == 200
-        token = login_res.json()["access_token"]
-        headers = {"Authorization": f"Bearer {token}"}
+        # 1. Register and OTP-verify test user
+        auth_data = await register_and_verify_user(
+            client,
+            email="langtester@superai.in",
+            username="lang_pref_tester",
+            full_name="Language Preference Tester",
+            password="Password123!",
+        )
+        headers = auth_data["headers"]
 
         # 2. Get default preferences
         get_res = await client.get("/api/v1/preferences", headers=headers)

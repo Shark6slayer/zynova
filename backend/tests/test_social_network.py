@@ -9,6 +9,7 @@ from app.core.rate_limit import (
     comment_rate_limiter,
     report_rate_limiter
 )
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def init_social_db():
@@ -30,33 +31,24 @@ async def init_social_db():
 @pytest.mark.asyncio
 async def test_complete_social_network_lifecycle():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # 1. Register Alice and Bob
-        alice_reg = await ac.post("/api/v1/auth/register", json={
-            "email": "social_alice@superai.in",
-            "username": "alice_indic",
-            "full_name": "Alice Indic",
-            "password": "Password123!"
-        })
-        assert alice_reg.status_code == 201
-        alice_id = alice_reg.json()["id"]
+        # 1 & 2. Register, OTP-verify, and login Alice and Bob
+        alice = await register_and_verify_user(
+            ac,
+            email="social_alice@superai.in",
+            username="alice_indic",
+            full_name="Alice Indic",
+        )
+        alice_id = alice["id"]
+        h_alice = alice["headers"]
 
-        bob_reg = await ac.post("/api/v1/auth/register", json={
-            "email": "social_bob@superai.in",
-            "username": "bob_indic",
-            "full_name": "Bob Indic",
-            "password": "Password123!"
-        })
-        assert bob_reg.status_code == 201
-        bob_id = bob_reg.json()["id"]
-
-        # 2. Login Alice and Bob
-        l_alice = await ac.post("/api/v1/auth/login", json={"email": "social_alice@superai.in", "password": "Password123!"})
-        tok_alice = l_alice.json()["access_token"]
-        h_alice = {"Authorization": f"Bearer {tok_alice}"}
-
-        l_bob = await ac.post("/api/v1/auth/login", json={"email": "social_bob@superai.in", "password": "Password123!"})
-        tok_bob = l_bob.json()["access_token"]
-        h_bob = {"Authorization": f"Bearer {tok_bob}"}
+        bob = await register_and_verify_user(
+            ac,
+            email="social_bob@superai.in",
+            username="bob_indic",
+            full_name="Bob Indic",
+        )
+        bob_id = bob["id"]
+        h_bob = bob["headers"]
 
         # 3. Follow & Unfollow Lifecycle
         # Alice views Bob's profile

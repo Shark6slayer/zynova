@@ -7,6 +7,7 @@ from app.core.rate_limit import (
     social_post_rate_limiter,
     search_rate_limiter
 )
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def init_search_db():
@@ -31,32 +32,24 @@ async def test_platform_search_engine_lifecycle():
             await db.users.delete_many({"username": {"$in": ["search_tester_1", "search_tester_2"]}})
             await db.posts.delete_many({"author_username": {"$in": ["search_tester_1", "search_tester_2"]}})
 
-        # 1. Register test users with searchable fields
-        reg_payload_1 = {
-            "email": "searcher1@superai.in",
-            "username": "search_tester_1",
-            "full_name": "Vikram Adithya Sharma",
-            "password": "Password123!"
-        }
-        res1 = await client.post("/api/v1/auth/register", json=reg_payload_1)
-        assert res1.status_code == 201
+        # 1. Register and OTP-verify test users with searchable fields
+        auth1 = await register_and_verify_user(
+            client,
+            email="searcher1@superai.in",
+            username="search_tester_1",
+            full_name="Vikram Adithya Sharma",
+            password="Password123!",
+        )
+        headers1 = auth1["headers"]
 
-        login1 = await client.post("/api/v1/auth/login", json={"email": "searcher1@superai.in", "password": "Password123!"})
-        token1 = login1.json()["access_token"]
-        headers1 = {"Authorization": f"Bearer {token1}"}
-
-        reg_payload_2 = {
-            "email": "searcher2@superai.in",
-            "username": "search_tester_2",
-            "full_name": "Deepa Sundar",
-            "password": "Password123!"
-        }
-        res2 = await client.post("/api/v1/auth/register", json=reg_payload_2)
-        assert res2.status_code == 201
-
-        login2 = await client.post("/api/v1/auth/login", json={"email": "searcher2@superai.in", "password": "Password123!"})
-        token2 = login2.json()["access_token"]
-        headers2 = {"Authorization": f"Bearer {token2}"}
+        auth2 = await register_and_verify_user(
+            client,
+            email="searcher2@superai.in",
+            username="search_tester_2",
+            full_name="Deepa Sundar",
+            password="Password123!",
+        )
+        headers2 = auth2["headers"]
 
         # Update bio for Vikram
         await client.patch("/api/v1/users/me", headers=headers1, json={

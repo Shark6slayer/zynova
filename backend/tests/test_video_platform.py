@@ -8,6 +8,7 @@ from app.core.rate_limit import (
     video_upload_rate_limiter,
     video_comment_rate_limiter
 )
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def init_video_db():
@@ -33,36 +34,22 @@ async def test_complete_video_platform_lifecycle():
             await db.users.delete_many({"username": {"$in": ["vid_creator_1", "vid_viewer_2"]}})
             await db.videos.delete_many({"owner_username": {"$in": ["vid_creator_1", "vid_viewer_2"]}})
 
-        # 1. Register creator and viewer
-        reg1 = await client.post("/api/v1/auth/register", json={
-            "email": "creator1@superai.in",
-            "username": "vid_creator_1",
-            "full_name": "Bharat Tech Studio",
-            "password": "Password123!"
-        })
-        assert reg1.status_code == 201
+        # 1. Register and OTP-verify creator and viewer
+        u1 = await register_and_verify_user(
+            client,
+            email="creator1@superai.in",
+            username="vid_creator_1",
+            full_name="Bharat Tech Studio",
+        )
+        h1 = u1["headers"]
 
-        login1 = await client.post("/api/v1/auth/login", json={
-            "email": "creator1@superai.in",
-            "password": "Password123!"
-        })
-        tok1 = login1.json()["access_token"]
-        h1 = {"Authorization": f"Bearer {tok1}"}
-
-        reg2 = await client.post("/api/v1/auth/register", json={
-            "email": "viewer2@superai.in",
-            "username": "vid_viewer_2",
-            "full_name": "Kavitha Raman",
-            "password": "Password123!"
-        })
-        assert reg2.status_code == 201
-
-        login2 = await client.post("/api/v1/auth/login", json={
-            "email": "viewer2@superai.in",
-            "password": "Password123!"
-        })
-        tok2 = login2.json()["access_token"]
-        h2 = {"Authorization": f"Bearer {tok2}"}
+        u2 = await register_and_verify_user(
+            client,
+            email="viewer2@superai.in",
+            username="vid_viewer_2",
+            full_name="Kavitha Raman",
+        )
+        h2 = u2["headers"]
 
         # 2. Upload Video with valid MP4 header
         # Standard MP4 ftyp box header

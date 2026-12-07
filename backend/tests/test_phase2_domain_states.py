@@ -11,6 +11,7 @@ from app.core.rate_limit import (
     payment_rate_limiter,
     balance_enquiry_rate_limiter
 )
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def phase2_test_environment():
@@ -59,17 +60,16 @@ async def test_chat_empty_and_unauthorized_states(phase2_test_environment):
         unauth_rooms = await ac.get("/api/v1/chat/conversations")
         assert unauth_rooms.status_code in [401, 403]
 
-        # 2. Register and login
-        reg_res = await ac.post("/api/v1/auth/register", json={
-            "email": email,
-            "username": f"chat_user_{suffix}",
-            "full_name": "Chat QA User",
-            "password": "StrongPassword2026!"
-        })
-        assert reg_res.status_code == 201
-
-        login_res = await ac.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword2026!"})
-        headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+        # 2. Register, OTP-verify, and login (phone_verified=True for Chat)
+        user = await register_and_verify_user(
+            ac,
+            email=email,
+            username=f"chat_user_{suffix}",
+            full_name="Chat QA User",
+            password="StrongPassword2026!",
+            phone_verified=True,
+        )
+        headers = user["headers"]
 
         # 3. New user gets an empty list of conversations (Empty State)
         rooms_res = await ac.get("/api/v1/chat/conversations", headers=headers)
@@ -90,15 +90,15 @@ async def test_social_feed_empty_state_and_post_reporting(phase2_test_environmen
     phase2_test_environment(email)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Register and login
-        await ac.post("/api/v1/auth/register", json={
-            "email": email,
-            "username": f"social_user_{suffix}",
-            "full_name": "Social QA User",
-            "password": "StrongPassword2026!"
-        })
-        login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword2026!"})
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        # Register, OTP-verify, and login
+        user = await register_and_verify_user(
+            ac,
+            email=email,
+            username=f"social_user_{suffix}",
+            full_name="Social QA User",
+            password="StrongPassword2026!",
+        )
+        headers = user["headers"]
 
         # 1. Feed returns list cleanly (even if empty or global seed)
         feed_res = await ac.get("/api/v1/social/feed", headers=headers)
@@ -130,15 +130,15 @@ async def test_food_dining_discovery_and_order_validation(phase2_test_environmen
     phase2_test_environment(email)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Register and login
-        await ac.post("/api/v1/auth/register", json={
-            "email": email,
-            "username": f"food_user_{suffix}",
-            "full_name": "Food QA User",
-            "password": "StrongPassword2026!"
-        })
-        login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword2026!"})
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        # Register, OTP-verify, and login
+        user = await register_and_verify_user(
+            ac,
+            email=email,
+            username=f"food_user_{suffix}",
+            full_name="Food QA User",
+            password="StrongPassword2026!",
+        )
+        headers = user["headers"]
 
         # 1. Restaurants catalog returns list cleanly
         rest_res = await ac.get("/api/v1/food/restaurants", headers=headers)
@@ -167,14 +167,14 @@ async def test_settings_language_preferences_and_invalid_codes(phase2_test_envir
     phase2_test_environment(email)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        await ac.post("/api/v1/auth/register", json={
-            "email": email,
-            "username": f"pref_user_{suffix}",
-            "full_name": "Preferences QA User",
-            "password": "StrongPassword2026!"
-        })
-        login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword2026!"})
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        user = await register_and_verify_user(
+            ac,
+            email=email,
+            username=f"pref_user_{suffix}",
+            full_name="Preferences QA User",
+            password="StrongPassword2026!",
+        )
+        headers = user["headers"]
 
         # 1. Update valid Indic language (e.g., Tamil 'ta')
         pref_res = await ac.put(
@@ -202,14 +202,14 @@ async def test_payments_sandbox_security_and_masking(phase2_test_environment):
     phase2_test_environment(email)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        await ac.post("/api/v1/auth/register", json={
-            "email": email,
-            "username": f"pay_user_{suffix}",
-            "full_name": "Payment QA User",
-            "password": "StrongPassword2026!"
-        })
-        login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword2026!"})
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        user = await register_and_verify_user(
+            ac,
+            email=email,
+            username=f"pay_user_{suffix}",
+            full_name="Payment QA User",
+            password="StrongPassword2026!",
+        )
+        headers = user["headers"]
 
         # Link bank account
         raw_account_number = "98765432109876"

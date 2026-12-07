@@ -4,6 +4,7 @@ from app.main import app
 from app.database.client import connect_to_database, close_database_connection, get_database
 from app.core.rate_limit import auth_rate_limiter, chat_rate_limiter
 from app.core.ws_manager import chat_manager
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def init_chat_db():
@@ -21,47 +22,36 @@ async def init_chat_db():
 @pytest.mark.asyncio
 async def test_complete_realtime_chat_lifecycle():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # 1. Register User 1 & User 2
-        u1_res = await ac.post("/api/v1/auth/register", json={
-            "email": "chat_user1@superai.in",
-            "username": "user1_chat",
-            "full_name": "Arun Kumar",
-            "password": "Password123!"
-        })
-        assert u1_res.status_code == 201
-        u1_id = u1_res.json()["id"]
+        # 1 & 2. Register, OTP-verify, and login users (phone_verified=True for Connect/Chat)
+        u1 = await register_and_verify_user(
+            ac,
+            email="chat_user1@superai.in",
+            username="user1_chat",
+            full_name="Arun Kumar",
+            phone_verified=True,
+        )
+        u1_id = u1["id"]
+        h1 = u1["headers"]
 
-        u2_res = await ac.post("/api/v1/auth/register", json={
-            "email": "chat_user2@superai.in",
-            "username": "user2_chat",
-            "full_name": "Priya Sharma",
-            "password": "Password123!"
-        })
-        assert u2_res.status_code == 201
-        u2_id = u2_res.json()["id"]
+        u2 = await register_and_verify_user(
+            ac,
+            email="chat_user2@superai.in",
+            username="user2_chat",
+            full_name="Priya Sharma",
+            phone_verified=True,
+        )
+        u2_id = u2["id"]
+        h2 = u2["headers"]
 
-        # Intruder User
-        int_res = await ac.post("/api/v1/auth/register", json={
-            "email": "intruder@superai.in",
-            "username": "intruder_user",
-            "full_name": "Intruder User",
-            "password": "Password123!"
-        })
-        assert int_res.status_code == 201
-        int_id = int_res.json()["id"]
-
-        # 2. Login both users
-        login1 = await ac.post("/api/v1/auth/login", json={"email": "chat_user1@superai.in", "password": "Password123!"})
-        tok1 = login1.json()["access_token"]
-        h1 = {"Authorization": f"Bearer {tok1}"}
-
-        login2 = await ac.post("/api/v1/auth/login", json={"email": "chat_user2@superai.in", "password": "Password123!"})
-        tok2 = login2.json()["access_token"]
-        h2 = {"Authorization": f"Bearer {tok2}"}
-
-        login_int = await ac.post("/api/v1/auth/login", json={"email": "intruder@superai.in", "password": "Password123!"})
-        tok_int = login_int.json()["access_token"]
-        h_int = {"Authorization": f"Bearer {tok_int}"}
+        u_int = await register_and_verify_user(
+            ac,
+            email="intruder@superai.in",
+            username="intruder_user",
+            full_name="Intruder User",
+            phone_verified=True,
+        )
+        int_id = u_int["id"]
+        h_int = u_int["headers"]
 
         # 3. User 1 searches for User 2
         search_res = await ac.get("/api/v1/chat/users/search?q=Priya", headers=h1)

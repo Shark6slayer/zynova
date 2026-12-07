@@ -8,7 +8,7 @@ class UserRegister(BaseModel):
     username: Optional[str] = Field(None, min_length=3, max_length=30)
     full_name: str = Field(..., min_length=2, max_length=60)
     password: str = Field(..., min_length=8, max_length=128)
-    account_type: Optional[str] = Field("personal", description="Account type: 'personal' or 'professional'")
+    account_type: Optional[str] = Field("personal", description="Account type: 'personal' or 'creator'")
     phone_number: Optional[str] = Field(None, max_length=20)
     dob: Optional[str] = Field(None, max_length=20)
 
@@ -51,6 +51,8 @@ class PhoneEligibilityResponse(BaseModel):
     available_types: List[str]
     max_reached: bool
     account_count: int
+    personal_available: bool = True
+    creator_available: bool = True
     message: str
 
 class PhoneSendOtpRequest(BaseModel):

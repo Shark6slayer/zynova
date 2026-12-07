@@ -67,6 +67,21 @@ export interface UserProfileResponse {
   bio?: string | null;
   created_at: string;
   is_active: boolean;
+  account_type?: 'personal' | 'creator';
+  phone_number?: string | null;
+  is_phone_verified?: boolean;
+}
+
+export interface PhoneEligibilityResponse {
+  phone_number: string;
+  eligible: boolean;
+  existing_types: Array<'personal' | 'creator'>;
+  available_types: Array<'personal' | 'creator'>;
+  max_reached: boolean;
+  account_count: number;
+  personal_available: boolean;
+  creator_available: boolean;
+  message: string;
 }
 
 export interface RegisterPayload {
@@ -74,6 +89,8 @@ export interface RegisterPayload {
   username: string;
   full_name: string;
   password: string;
+  account_type?: 'personal' | 'creator';
+  phone_number?: string;
 }
 
 export interface LoginPayload {
@@ -961,6 +978,11 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  }
+
+  async getPhoneEligibility(phoneNumber?: string): Promise<PhoneEligibilityResponse> {
+    const query = phoneNumber ? `?phone_number=${encodeURIComponent(phoneNumber.trim())}` : '';
+    return this.request<PhoneEligibilityResponse>(`/auth/phone-eligibility${query}`);
   }
 
   async login(payload: LoginPayload): Promise<AuthResponse> {

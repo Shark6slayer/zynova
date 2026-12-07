@@ -2,6 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.database.client import connect_to_database, close_database_connection, get_database
+from tests.test_helpers import register_and_verify_user
 from app.core.rate_limit import (
     auth_rate_limiter,
     shopping_order_rate_limiter
@@ -103,30 +104,22 @@ async def test_shopping_order_lifecycle_stock_and_cancellation():
                 "features": ["Gateron G Pro Brown Switches", "RGB Backlight"]
             })
 
-        # 1. Register Customer 1 & 2
-        await client.post("/api/v1/auth/register", json={
-            "email": "shop1@superai.in",
-            "username": "shop_cust_1",
-            "full_name": "Shop Customer One",
-            "password": "Password123!"
-        })
-        login1 = await client.post("/api/v1/auth/login", json={
-            "email": "shop1@superai.in",
-            "password": "Password123!"
-        })
-        h1 = {"Authorization": f"Bearer {login1.json()['access_token']}"}
+        # 1. Register and OTP-verify Customer 1 & 2
+        u1 = await register_and_verify_user(
+            client,
+            email="shop1@superai.in",
+            username="shop_cust_1",
+            full_name="Shop Customer One",
+        )
+        h1 = u1["headers"]
 
-        await client.post("/api/v1/auth/register", json={
-            "email": "shop2@superai.in",
-            "username": "shop_cust_2",
-            "full_name": "Shop Customer Two",
-            "password": "Password123!"
-        })
-        login2 = await client.post("/api/v1/auth/login", json={
-            "email": "shop2@superai.in",
-            "password": "Password123!"
-        })
-        h2 = {"Authorization": f"Bearer {login2.json()['access_token']}"}
+        u2 = await register_and_verify_user(
+            client,
+            email="shop2@superai.in",
+            username="shop_cust_2",
+            full_name="Shop Customer Two",
+        )
+        h2 = u2["headers"]
 
         # 2. Test exact integer-paise calculations on Order Creation
         # Subtotal: 799900 * 1 = 799900 paise (>= 99900 => free shipping 0 paise)
@@ -232,26 +225,22 @@ async def test_seller_portal_lifecycle_and_ownership():
             await db.sellers.delete_many({"business_name": {"$in": ["Karthik Crafts", "Rival Traders"]}})
             await db.products.delete_many({"name": "Handcrafted Brass Lamp"})
 
-        # 1. Register Seller 1 and Seller 2
-        await client.post("/api/v1/auth/register", json={
-            "email": "seller1@superai.in",
-            "username": "seller_test_1",
-            "full_name": "Karthik Seller",
-            "password": "Password123!"
-        })
-        l1 = await client.post("/api/v1/auth/login", json={"email": "seller1@superai.in", "password": "Password123!"})
-        assert l1.status_code == 200
-        h_s1 = {"Authorization": f"Bearer {l1.json()['access_token']}"}
+        # 1. Register and OTP-verify Seller 1 and Seller 2
+        s1 = await register_and_verify_user(
+            client,
+            email="seller1@superai.in",
+            username="seller_test_1",
+            full_name="Karthik Seller",
+        )
+        h_s1 = s1["headers"]
 
-        await client.post("/api/v1/auth/register", json={
-            "email": "seller2@superai.in",
-            "username": "seller_test_2",
-            "full_name": "Rival Seller",
-            "password": "Password123!"
-        })
-        l2 = await client.post("/api/v1/auth/login", json={"email": "seller2@superai.in", "password": "Password123!"})
-        assert l2.status_code == 200
-        h_s2 = {"Authorization": f"Bearer {l2.json()['access_token']}"}
+        s2 = await register_and_verify_user(
+            client,
+            email="seller2@superai.in",
+            username="seller_test_2",
+            full_name="Rival Seller",
+        )
+        h_s2 = s2["headers"]
 
         # 2. Seller 1 Onboarding
         reg_payload = {
@@ -334,15 +323,13 @@ async def test_seller_portal_lifecycle_and_ownership():
         assert valid_edit.json()["stock"] == 15
 
         # 5. Customer places order containing Seller 1's product
-        await client.post("/api/v1/auth/register", json={
-            "email": "buyer1@superai.in",
-            "username": "buyer_test_1",
-            "full_name": "Buyer One",
-            "password": "Password123!"
-        })
-        l_buyer = await client.post("/api/v1/auth/login", json={"email": "buyer1@superai.in", "password": "Password123!"})
-        assert l_buyer.status_code == 200
-        h_buyer = {"Authorization": f"Bearer {l_buyer.json()['access_token']}"}
+        buyer = await register_and_verify_user(
+            client,
+            email="buyer1@superai.in",
+            username="buyer_test_1",
+            full_name="Buyer One",
+        )
+        h_buyer = buyer["headers"]
 
         order_res = await client.post("/api/v1/shopping/orders", json={
             "items": [{"product_id": prod_id, "quantity": 2}],

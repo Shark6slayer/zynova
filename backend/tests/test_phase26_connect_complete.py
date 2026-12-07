@@ -21,6 +21,7 @@ from app.core.e2ee_engine import generate_prekey_bundle, ZynovaDoubleRatchet
 from cryptography.hazmat.primitives.asymmetric import x25519
 
 from app.core.rate_limit import auth_rate_limiter, chat_rate_limiter
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def init_connect_db():
@@ -42,24 +43,19 @@ async def init_connect_db():
     await close_database_connection()
 
 async def create_auth_user(ac: AsyncClient, email: str, username: str, full_name: str) -> dict:
-    reg = await ac.post("/api/v1/auth/register", json={
-        "email": email,
-        "username": username,
-        "full_name": full_name,
-        "password": "Password123!"
-    })
-    assert reg.status_code == 201
-    user_id = reg.json()["id"]
-
-    login = await ac.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"})
-    assert login.status_code == 200
-    token = login.json()["access_token"]
+    user = await register_and_verify_user(
+        ac,
+        email=email,
+        username=username,
+        full_name=full_name,
+        phone_verified=True,
+    )
     return {
-        "id": user_id,
+        "id": user["id"],
         "email": email,
         "username": username,
         "full_name": full_name,
-        "headers": {"Authorization": f"Bearer {token}"}
+        "headers": user["headers"],
     }
 
 @pytest.mark.asyncio

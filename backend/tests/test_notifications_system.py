@@ -3,6 +3,7 @@ from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.database.client import connect_to_database, close_database_connection, get_database
 from app.core.rate_limit import auth_rate_limiter, chat_rate_limiter, social_post_rate_limiter
+from tests.test_helpers import register_and_verify_user
 
 @pytest.fixture(autouse=True)
 async def init_notification_test_db():
@@ -27,36 +28,26 @@ async def test_notifications_lifecycle_and_events():
         if db is not None:
             await db.users.delete_many({"username": {"$in": ["notif_user_a", "notif_user_b"]}})
 
-        # 1. Register User A & User B
-        res_a = await client.post("/api/v1/auth/register", json={
-            "email": "notif_a@superai.in",
-            "username": "notif_user_a",
-            "full_name": "Notification User A",
-            "password": "Password123!"
-        })
-        assert res_a.status_code == 201
-        user_a_id = res_a.json()["id"]
+        # 1. Register and OTP-verify User A & User B
+        auth_a = await register_and_verify_user(
+            client,
+            email="notif_a@superai.in",
+            username="notif_user_a",
+            full_name="Notification User A",
+            password="Password123!",
+        )
+        user_a_id = auth_a["id"]
+        h_a = auth_a["headers"]
 
-        login_a = await client.post("/api/v1/auth/login", json={
-            "email": "notif_a@superai.in",
-            "password": "Password123!"
-        })
-        h_a = {"Authorization": f"Bearer {login_a.json()['access_token']}"}
-
-        res_b = await client.post("/api/v1/auth/register", json={
-            "email": "notif_b@superai.in",
-            "username": "notif_user_b",
-            "full_name": "Notification User B",
-            "password": "Password123!"
-        })
-        assert res_b.status_code == 201
-        user_b_id = res_b.json()["id"]
-
-        login_b = await client.post("/api/v1/auth/login", json={
-            "email": "notif_b@superai.in",
-            "password": "Password123!"
-        })
-        h_b = {"Authorization": f"Bearer {login_b.json()['access_token']}"}
+        auth_b = await register_and_verify_user(
+            client,
+            email="notif_b@superai.in",
+            username="notif_user_b",
+            full_name="Notification User B",
+            password="Password123!",
+        )
+        user_b_id = auth_b["id"]
+        h_b = auth_b["headers"]
 
         # User A initially has 0 notifications
         count_a = await client.get("/api/v1/notifications/unread-count", headers=h_a)
