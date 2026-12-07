@@ -360,7 +360,7 @@ export const HomeDashboardView: React.FC = () => {
       {/* Quick Launch Service Grid (Supported active services only) */}
       <div>
         <div className="flex items-center justify-between mb-3">
-          <h3 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">{t('home.explore_super_ai', preferences.language)}</h3>
+          <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">{t('home.explore_super_ai', preferences.language)}</h2>
           <span className="text-xs font-medium" style={{ color: preferences.accentColor || '#8b5cf6' }}>Unified Sovereign Hub</span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
@@ -402,7 +402,7 @@ export const HomeDashboardView: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Utensils className="w-4 h-4 text-orange-400" />
-                <h3 className="text-sm font-bold text-inherit">Popular Restaurants</h3>
+                <h2 className="text-sm font-bold text-inherit">Popular Restaurants</h2>
               </div>
               <button
                 onClick={() => setActiveModule('food')}
@@ -434,7 +434,7 @@ export const HomeDashboardView: React.FC = () => {
                       </div>
                     )}
                     <div className="space-y-0.5 overflow-hidden">
-                      <h4 className="text-xs font-semibold text-inherit truncate">{r.name}</h4>
+                      <h3 className="text-xs font-semibold text-inherit truncate">{r.name}</h3>
                       <p className="text-[11px] text-slate-400 truncate">{r.cuisine || r.service_area}</p>
                       <div className="flex items-center space-x-2 text-[10px] text-slate-400 pt-1">
                         <span className="text-emerald-400 font-semibold">★ {r.rating.toFixed(1)}</span>
@@ -467,7 +467,7 @@ export const HomeDashboardView: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <CreditCard className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-bold text-inherit">Recent UPI Transactions</h3>
+                <h2 className="text-sm font-bold text-inherit">Recent UPI Transactions</h2>
               </div>
               <button
                 onClick={() => setActiveModule('payments')}
@@ -540,9 +540,9 @@ export const HomeDashboardView: React.FC = () => {
           {/* Client Vault Widget */}
           <div className={`p-5 rounded-2xl border ${activeTheme.borderClass} ${activeTheme.surfaceClass} space-y-3 shadow-sm`}>
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-inherit flex items-center gap-2">
+              <h2 className="text-sm font-bold text-inherit flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-cyan-400" /> Client Vault & Storage
-              </h3>
+              </h2>
               <button
                 onClick={() => setActiveModule('cloud')}
                 className="text-xs hover:underline font-medium"
@@ -574,9 +574,9 @@ export const HomeDashboardView: React.FC = () => {
           {/* Quick Priorities */}
           <div className={`p-5 rounded-2xl border ${activeTheme.borderClass} ${activeTheme.surfaceClass} space-y-3 shadow-sm`}>
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-inherit flex items-center gap-2">
+              <h2 className="text-sm font-bold text-inherit flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-emerald-400" /> Today's Priorities
-              </h3>
+              </h2>
               <button
                 onClick={() => setActiveModule('notifications')}
                 className="text-xs hover:underline font-medium"
